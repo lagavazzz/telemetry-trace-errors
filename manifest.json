@@ -1,0 +1,25 @@
+{
+	"manifest_version": 2.0,
+	"id": "trace-error-monitor",
+	"name": "Trace error monitor",
+	"version": "1.0.0",
+	"namespace": "TraceErrorMonitor",
+	"author": "Trace error monitor module contributors",
+	"url": "https://github.com/<your-account>/zabbix-module-trace-error-monitor",
+	"description": "Adds a \"Monitor errors\" button to APM > Traces that creates a preconfigured telemetry query item (and optional trigger) counting the error spans seen in the trace.",
+	"actions": {
+		"traceerror.item.edit": {
+			"class": "TraceErrorItemEdit",
+			"view": "traceerror.item.edit",
+			"layout": "layout.json"
+		},
+		"traceerror.item.create": {
+			"class": "TraceErrorItemCreate",
+			"layout": "layout.json"
+		}
+	},
+	"assets": {
+		"css": ["trace-error-monitor.css"],
+		"js": ["trace-error-monitor.js"]
+	}
+}

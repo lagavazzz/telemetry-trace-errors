@@ -1,0 +1,146 @@
+/*
+** Trace error monitor module for Zabbix.
+** Copyright (C) 2026 Trace error monitor module contributors
+** SPDX-License-Identifier: AGPL-3.0-only
+**
+** Loaded on every page, so all selectors are prefixed with "tem".
+*/
+
+/* Button in the trace view header. */
+.trace-view-header .tem-monitor-button {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0 10px 0 auto;
+	white-space: nowrap;
+}
+
+.trace-view-header .tem-monitor-button + .trace-view-header-error {
+	margin-left: 0;
+}
+
+.tem-monitor-button .tem-icon {
+	font-weight: bold;
+	font-size: 14px;
+	line-height: 1;
+}
+
+/* Narrow trace view: icon only. */
+.trace-view-header {
+	container-type: inline-size;
+}
+
+@container (max-width: 420px) {
+	.tem-monitor-button .tem-label {
+		display: none;
+	}
+}
+
+/* Popup. */
+.overlay-dialogue.tem-dialogue {
+	width: min(900px, calc(100vw - 40px));
+	max-width: none;
+}
+
+.tem-targets {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	max-width: 640px;
+}
+
+.tem-target {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 6px 8px;
+	border: 1px solid #dfe4e7;
+	border-radius: 2px;
+	cursor: pointer;
+}
+
+html[theme="dark-theme"] .tem-target,
+html[theme="hc-dark"] .tem-target {
+	border-color: #383838;
+}
+
+.tem-target:has(input:checked) {
+	border-color: #0275b8;
+	box-shadow: inset 3px 0 #0275b8;
+}
+
+.tem-target input[type="radio"] {
+	margin-top: 2px;
+}
+
+.tem-target-body {
+	min-width: 0;
+	flex: 1;
+}
+
+.tem-target-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.tem-target-title {
+	font-weight: bold;
+}
+
+.tem-target-title .tem-operation {
+	font-weight: normal;
+}
+
+.tem-badge {
+	padding: 0 6px;
+	border-radius: 2px;
+	background: #e45959;
+	color: #fff;
+	font-size: 11px;
+	line-height: 16px;
+}
+
+.tem-message {
+	margin-top: 2px;
+	color: #e45959;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 560px;
+}
+
+.tem-match-message {
+	display: block;
+	margin-top: 8px;
+}
+
+.tem-help {
+	margin-top: 4px;
+}
+
+.tem-trigger-fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.tem-summary {
+	max-width: 640px;
+	line-height: 18px;
+	word-break: break-word;
+}
+
+.tem-summary-label {
+	display: inline-block;
+	min-width: 110px;
+	margin-right: 8px;
+	color: #768d99;
+}
