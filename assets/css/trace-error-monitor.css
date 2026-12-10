@@ -3,27 +3,22 @@
 ** Copyright (C) 2026 Trace error monitor module contributors
 ** SPDX-License-Identifier: AGPL-3.0-only
 **
-** Loaded on every page, so all selectors are prefixed with "tem".
+** Loaded on every page, so all selectors are prefixed with "tem". Colors come from the frontend theme classes
+** (btn-link, radio-card, radio-list-control, status-*), so light, dark and high-contrast themes work unchanged.
 */
 
-/* Button in the trace view header. */
-.trace-view-header .tem-monitor-button {
+/* "Monitor" link button (btn-link + zi-bell) in the trace view header and in the log details header. */
+.tem-monitor-button {
 	flex: none;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	margin: 0 10px 0 auto;
 	white-space: nowrap;
 }
 
-.trace-view-header .tem-monitor-button + .trace-view-header-error {
-	margin-left: 0;
+.trace-view-header .tem-monitor-button {
+	margin-inline-end: 12px;
 }
 
-.tem-monitor-button .tem-icon {
-	font-weight: bold;
-	font-size: 14px;
-	line-height: 1;
+.details-panel-header .tem-monitor-button {
+	margin-inline-start: auto;
 }
 
 /* Narrow trace view: icon only. */
@@ -32,7 +27,7 @@
 }
 
 @container (max-width: 420px) {
-	.tem-monitor-button .tem-label {
+	.tem-monitor-button span {
 		display: none;
 	}
 }
@@ -43,81 +38,72 @@
 	max-width: none;
 }
 
-.tem-targets {
-	display: flex;
-	flex-direction: column;
+.tem-dialogue .radio-list-control {
+	white-space: normal;
+	height: auto;
+}
+
+.tem-severity-hint {
+	margin-inline-start: 6px;
+	vertical-align: middle;
+}
+
+/* Scope cards: frontend "radio-card" component. */
+.tem-targets.radio-card-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 6px;
-	margin: 0;
-	padding: 0;
-	list-style: none;
 	max-width: 640px;
 }
 
-.tem-target {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	padding: 6px 8px;
-	border: 1px solid #dfe4e7;
-	border-radius: 2px;
+.tem-targets .radio-card {
+	gap: 3px;
+	padding: 8px 10px;
 	cursor: pointer;
 }
 
-html[theme="dark-theme"] .tem-target,
-html[theme="hc-dark"] .tem-target {
-	border-color: #383838;
+.tem-targets .radio-card[hidden] {
+	display: none;
 }
 
-.tem-target:has(input:checked) {
-	border-color: #0275b8;
-	box-shadow: inset 3px 0 #0275b8;
-}
-
-.tem-target input[type="radio"] {
-	margin-top: 2px;
-}
-
-.tem-target-body {
-	min-width: 0;
-	flex: 1;
-}
-
-.tem-target-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-}
-
-.tem-target-title {
+.tem-target-title .tem-service {
 	font-weight: bold;
 }
 
-.tem-target-title .tem-operation {
-	font-weight: normal;
+.tem-badges {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 2px;
 }
 
-.tem-badge {
-	padding: 0 6px;
-	border-radius: 2px;
-	background: #e45959;
-	color: #fff;
-	font-size: 11px;
-	line-height: 16px;
+.tem-badges:empty {
+	display: none;
+}
+
+.tem-badges .tem-log-match:empty {
+	display: none;
 }
 
 .tem-message {
-	margin-top: 2px;
-	color: #e45959;
-	white-space: nowrap;
 	overflow: hidden;
+	max-width: 600px;
+	white-space: nowrap;
 	text-overflow: ellipsis;
-	max-width: 560px;
+}
+
+.tem-message:empty {
+	display: none;
 }
 
 .tem-match-message {
 	display: block;
 	margin-top: 8px;
+	max-width: 640px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .tem-help {
@@ -142,5 +128,4 @@ html[theme="hc-dark"] .tem-target {
 	display: inline-block;
 	min-width: 110px;
 	margin-right: 8px;
-	color: #768d99;
 }
