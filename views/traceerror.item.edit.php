@@ -24,60 +24,167 @@ $form = (new CForm())
 	->setName('trace_error_item_form')
 	->addVar(CSRF_TOKEN_NAME, CCsrfTokenHelper::get('traceerror.item.create'), 'trace-error-csrf')
 	->addVar('traceid', $data['traceid'], 'trace-error-traceid')
+	->addVar('message', '', 'tem-message-value')
 	->addItem((new CSubmitButton())->addClass(ZBX_STYLE_FORM_SUBMIT_HIDDEN));
 
-// What to count.
-$targets = (new CList())->addClass('tem-targets');
+$grid = new CFormGrid();
+
+// What to monitor.
+$issue_labels = [
+	'errors' => _('Span errors'),
+	'exceptions' => _('Exceptions'),
+	'logs' => _('Log records')
+];
+
+if ($data['source'] === 'trace') {
+	$issue_list = (new CRadioButtonList('issue', $data['issue']))
+		->setId('tem-issue')
+		->setModern();
+
+	foreach ($issue_labels as $issue => $label) {
+		$count = $data['issue_counts'][$issue];
+		$issue_list->addValue($count > 0 ? $label.' ('.$count.')' : $label, $issue, 'tem-issue-'.$issue);
+	}
+
+	$grid->addItem([
+		new CLabel(_('Monitor'), 'tem-issue'),
+		new CFormField($issue_list)
+	]);
+}
+else {
+	$form->addVar('issue', 'logs', 'tem-issue');
+}
+
+// Minimum log severity.
+$severity_list = (new CRadioButtonList('log_severity', $data['log_severity']))
+	->setId('tem-log-severity')
+	->setModern();
+
+$option_index = 0;
+
+foreach ($data['severity_options'] as $value => $label) {
+	$severity_list->addValue($label, (string) $value, 'tem-log-severity-'.$option_index++);
+}
+
+$grid->addItem([
+	(new CLabel(_('Severity'), 'tem-log-severity'))->setId('tem-severity-label'),
+	(new CFormField([
+		$severity_list,
+		(new CSpan(_('and higher')))->addClass('tem-severity-hint '.ZBX_STYLE_GREY)
+	]))->setId('tem-severity-field')
+]);
+
+// Scope cards.
+$cards = (new CDiv())->addClass('radio-card-list tem-targets');
+
+$hints = [
+	'errors' => [
+		'operation' => _('Error spans of this operation'),
+		'service' => _('Error spans of any operation of this service'),
+		'all' => _('Error spans of any service')
+	],
+	'exceptions' => [
+		'operation' => _('Spans of this operation with an exception event'),
+		'service' => _('Spans of this service with an exception event'),
+		'all' => _('Spans of any service with an exception event')
+	],
+	'logs' => [
+		'service' => _('Log records of this service'),
+		'all' => _('Log records of any service')
+	]
+];
 
 foreach ($data['targets'] as $index => $target) {
-	switch ($target['match']) {
+	$issue = $target['issue'];
+
+	switch ($target['scope']) {
 		case 'operation':
 			$title = [
 				(new CSpan($target['service']))->addClass('tem-service'),
 				' · ',
 				(new CSpan($target['operation']))->addClass('tem-operation')
 			];
-			$hint = _('error spans of this operation');
 			break;
 
 		case 'service':
-			$title = [_('All operations of'), ' ', (new CSpan($target['service']))->addClass('tem-service')];
-			$hint = _('error spans of any operation of this service');
+			$title = $issue === 'logs'
+				? (new CSpan($target['service']))->addClass('tem-service')
+				: [_('All operations of'), ' ', (new CSpan($target['service']))->addClass('tem-service')];
 			break;
 
 		default:
-			$title = _('All services');
-			$hint = _('error spans of any service');
+			$title = (new CSpan(_('All services')))->addClass('tem-service');
+	}
+
+	$badges = (new CDiv())->addClass('tem-badges');
+
+	if ($issue === 'logs') {
+		$levels = $target['levels'];
+		krsort($levels);
+
+		foreach ($levels as $level => $count) {
+			// Records without a severity number are shown by their severity text when they have one.
+			if ($level == APM_LOG_SEVERITY_UNSPECIFIED && $target['texts']) {
+				continue;
+			}
+
+			$badges->addItem(
+				(new CSpan($data['level_names'][$level].' '.$count))->addClass($data['level_classes'][$level])
+			);
+		}
+
+		foreach ($target['texts'] as $text => $count) {
+			$badges->addItem((new CSpan('"'.$text.'" '.$count))->addClass(ZBX_STYLE_STATUS_GREY));
+		}
+
+		$badges->addItem(
+			(new CSpan($target['count'] == 0 ? _('No records').' '.$data['count_context'] : ''))
+				->addClass('tem-log-match '.ZBX_STYLE_GREY)
+		);
+	}
+	elseif ($target['count'] > 0) {
+		$badges->addItem(
+			(new CSpan($issue === 'errors'
+				? _n('%1$s error', '%1$s errors', $target['count']).' '.$data['count_context']
+				: _n('%1$s exception', '%1$s exceptions', $target['count']).' '.$data['count_context']
+			))->addClass($issue === 'errors' ? ZBX_STYLE_STATUS_RED : ZBX_STYLE_STATUS_YELLOW)
+		);
 	}
 
 	$value = json_encode([
-		'match' => $target['match'],
+		'issue' => $issue,
+		'scope' => $target['scope'],
 		'service' => $target['service'],
 		'operation' => $target['operation'],
-		'message' => $target['messages'][0] ?? ''
+		'messages' => $target['messages'],
+		'levels' => (object) ($target['levels'] ?? []),
+		'texts' => (object) ($target['texts'] ?? []),
+		'level_messages' => (object) ($target['level_messages'] ?? [])
 	]);
 
-	$targets->addItem(
-		(new CLabel([
-			(new CInput('radio', 'target', $value))
-				->setId('tem-target-'.$index)
-				->setAttribute('checked', $index == 0 ? 'checked' : null),
+	$messages = $issue !== 'logs' && $target['messages']
+		? (new CDiv(implode(' · ', $target['messages'])))
+			->addClass('tem-message')
+			->addClass($issue === 'errors' ? ZBX_STYLE_RED : null)
+			->setTitle(implode("\n", $target['messages']))
+		: (new CDiv())->addClass('tem-message');
+
+	$cards->addItem(
+		(new CTag('label', true, [
 			(new CDiv([
-				(new CDiv([
-					(new CSpan($title))->addClass('tem-target-title'),
-					$target['count'] > 0
-						? (new CSpan(_n('%1$s error in this trace', '%1$s errors in this trace', $target['count'])))
-							->addClass('tem-badge')
-						: null
-				]))->addClass('tem-target-head'),
-				(new CDiv($hint))->addClass(ZBX_STYLE_GREY),
-				$target['messages']
-					? (new CDiv(implode(' · ', $target['messages'])))
-						->addClass('tem-message')
-						->setTitle(implode("\n", $target['messages']))
-					: null
-			]))->addClass('tem-target-body')
-		], 'tem-target-'.$index))->addClass('tem-target')
+				(new CSpan($title))->addClass('tem-target-title'),
+				(new CSpan(
+					(new CInput('radio', 'target', $value))
+						->setId('tem-target-'.$index)
+						->setAttribute('aria-label', $hints[$issue][$target['scope']])
+				))->addClass('radio-card-selector')
+			]))->addClass('radio-card-label'),
+			(new CDiv($hints[$issue][$target['scope']]))->addClass(ZBX_STYLE_GREY),
+			$badges,
+			$messages
+		]))
+			->addClass('radio-card tem-target')
+			->setAttribute('data-issue', $issue)
 	);
 }
 
@@ -108,15 +215,15 @@ foreach ($data['severities'] as $severity => $name) {
 	$severity_select->addOption(new CSelectOption($severity, $name));
 }
 
-$grid = (new CFormGrid())
+$grid
 	->addItem([
-		new CLabel(_('Count errors of')),
+		new CLabel(_('Scope')),
 		new CFormField([
-			$targets,
+			$cards,
 			(new CLabel([
 				(new CCheckBox('match_message'))->setId('tem-match-message'),
 				' ',
-				_('Only spans with the same status message'),
+				(new CSpan())->addClass('tem-match-message-label'),
 				' ',
 				(new CSpan())->addClass('tem-match-message-text '.ZBX_STYLE_GREY)
 			], 'tem-match-message'))->addClass('tem-match-message')
@@ -179,7 +286,7 @@ $grid = (new CFormGrid())
 		new CFormField([
 			(new CCheckBox('create_trigger'))->setId('tem-create-trigger')->setChecked(true),
 			(new CDiv([
-				(new CSpan(_('Problem when the number of error spans in the last')))->addClass('tem-inline-text'),
+				(new CSpan(_('Problem when the count in the last')))->addClass('tem-inline-text'),
 				(new CTextBox('trigger_period', $data['defaults']['trigger_period']))
 					->setWidth(ZBX_TEXTAREA_TINY_WIDTH)
 					->setAttribute('aria-label', _('Period')),
@@ -199,10 +306,13 @@ $grid = (new CFormGrid())
 
 $form->addItem($grid);
 
+$js_data = [
+	'level_names' => $data['level_names'],
+	'count_context' => $data['count_context']
+];
+
 $output = [
-	'header' => $data['error_count'] > 0
-		? _n('Monitor %1$s error of this trace', 'Monitor %1$s errors of this trace', $data['error_count'])
-		: _('Monitor errors of this trace'),
+	'header' => $data['source'] === 'trace' ? _('Monitor trace issues') : _('Monitor log records'),
 	'body' => $form->toString(),
 	'buttons' => [
 		[
@@ -213,7 +323,8 @@ $output = [
 			'action' => 'trace_error_item_edit.submit();'
 		]
 	],
-	'script_inline' => getPagePostJs().$this->readJsFile('traceerror.item.edit.js.php'),
+	'script_inline' => getPagePostJs().$this->readJsFile('traceerror.item.edit.js.php')
+		.'trace_error_item_edit.init('.json_encode($js_data).');',
 	'dialogue_class' => 'modal-popup-generic tem-dialogue'
 ];
 
