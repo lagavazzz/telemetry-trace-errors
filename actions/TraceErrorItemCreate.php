@@ -19,11 +19,11 @@
 namespace Modules\TraceErrorMonitor\Actions;
 
 use API,
+	CApmLogHelper,
 	CController,
 	CControllerResponseData,
 	CItemTypeTelemetryQuery,
 	CRoleHelper,
-	DBException,
 	Exception;
 
 /**
@@ -31,13 +31,19 @@ use API,
  */
 class TraceErrorItemCreate extends CController {
 
-	private const AGGREGATE_ALIAS = 'errors';
+	private const ISSUES = ['errors', 'exceptions', 'logs'];
+	private const SCOPES = ['operation', 'service', 'all'];
+
+	// Maximum length of a telemetry query condition value.
+	private const CONDITION_VALUE_LENGTH = 255;
 
 	protected function checkInput(): bool {
 		$fields = [
 			'traceid' =>			'string',
 			'target' =>				'required|string|not_empty',
 			'match_message' =>		'in 1',
+			'message' =>			'string',
+			'log_severity' =>		'string',
 			'hostid' =>				'required|db hosts.hostid',
 			'name' =>				'required|string|not_empty',
 			'key' =>				'required|string|not_empty',
@@ -56,12 +62,17 @@ class TraceErrorItemCreate extends CController {
 		if ($ret) {
 			$target = json_decode($this->getInput('target'), true);
 
-			if (!is_array($target) || !in_array($target['match'] ?? null, ['operation', 'service', 'all'], true)
+			if (!is_array($target) || !in_array($target['issue'] ?? null, self::ISSUES, true)
+					|| !in_array($target['scope'] ?? null, self::SCOPES, true)
 					|| !is_string($target['service'] ?? null) || !is_string($target['operation'] ?? null)
-					|| !is_string($target['message'] ?? null)
-					|| ($target['match'] !== 'all' && $target['service'] === '')
-					|| ($target['match'] === 'operation' && $target['operation'] === '')) {
-				error(_s('Incorrect value for field "%1$s": %2$s.', _('Count errors of'), _('invalid value')));
+					|| ($target['scope'] !== 'all' && $target['service'] === '')
+					|| ($target['scope'] === 'operation' && $target['operation'] === '')
+					|| ($target['issue'] === 'logs' && $target['scope'] === 'operation')) {
+				error(_s('Incorrect value for field "%1$s": %2$s.', _('Scope'), _('invalid value')));
+				$ret = false;
+			}
+			elseif ($target['issue'] === 'logs' && self::parseLogSeverity($this->getInput('log_severity', '')) === null) {
+				error(_s('Incorrect value for field "%1$s": %2$s.', _('Severity'), _('invalid value')));
 				$ret = false;
 			}
 		}
@@ -91,41 +102,54 @@ class TraceErrorItemCreate extends CController {
 	}
 
 	protected function checkPermissions(): bool {
-		return $this->checkAccess(CRoleHelper::UI_APM_TRACES)
+		return ($this->checkAccess(CRoleHelper::UI_APM_TRACES) || $this->checkAccess(CRoleHelper::UI_APM_LOGS))
 			&& $this->checkAccess(CRoleHelper::UI_CONFIGURATION_HOSTS);
+	}
+
+	/**
+	 * Parse the "log_severity" field: "1".."6" - severity level and higher, "text:<text>" - exact severity text.
+	 *
+	 * @return array|null  ['level' => int] or ['text' => string], null if invalid
+	 */
+	private static function parseLogSeverity(string $value): ?array {
+		if (preg_match('/^[1-6]$/', $value)) {
+			return ['level' => (int) $value];
+		}
+
+		if (str_starts_with($value, 'text:') && trim(substr($value, 5)) !== '') {
+			return ['text' => mb_substr(trim(substr($value, 5)), 0, self::CONDITION_VALUE_LENGTH)];
+		}
+
+		return null;
 	}
 
 	protected function doAction(): void {
 		$target = json_decode($this->getInput('target'), true);
 		$hostid = $this->getInput('hostid');
+		$issue = $target['issue'];
+		$message = $this->hasInput('match_message') ? trim($this->getInput('message', '')) : '';
+		$severity = $issue === 'logs' ? self::parseLogSeverity($this->getInput('log_severity')) : null;
 
-		$conditions = [
-			['column' => 'StatusCode', 'operator' => CONDITION_OPERATOR_EQUAL, 'value' => 'Error']
-		];
+		[$signal_type, $alias, $conditions, $description, $value_label] = match ($issue) {
+			'errors' => $this->getSpanErrorQuery($target, $message),
+			'exceptions' => $this->getSpanExceptionQuery($target, $message),
+			'logs' => $this->getLogQuery($target, $severity, $message)
+		};
 
-		if ($target['match'] !== 'all') {
-			$conditions[] = ['column' => 'ServiceName', 'operator' => CONDITION_OPERATOR_EQUAL,
-				'value' => $target['service']
-			];
-		}
-
-		if ($target['match'] === 'operation') {
-			$conditions[] = ['column' => 'SpanName', 'operator' => CONDITION_OPERATOR_EQUAL,
-				'value' => $target['operation']
-			];
-
-			if ($this->hasInput('match_message') && $target['message'] !== '') {
-				$conditions[] = ['column' => 'StatusMessage', 'operator' => CONDITION_OPERATOR_EQUAL,
-					'value' => mb_substr($target['message'], 0, 255)
-				];
-			}
-		}
-
-		$tags = [['tag' => 'component', 'value' => 'apm']];
+		$tags = [['tag' => 'component', 'value' => 'apm'], ['tag' => 'issue', 'value' => $issue]];
 
 		if ($target['service'] !== '') {
 			$tags[] = ['tag' => 'service', 'value' => $target['service']];
 		}
+
+		if ($severity !== null) {
+			$tags[] = ['tag' => 'severity', 'value' => array_key_exists('level', $severity)
+				? mb_strtolower(CApmLogHelper::getName($severity['level']))
+				: mb_substr($severity['text'], 0, 255)
+			];
+		}
+
+		$traceid = $this->getInput('traceid', '');
 
 		$item = [
 			'hostid' => $hostid,
@@ -138,10 +162,10 @@ class TraceErrorItemCreate extends CController {
 			'lookback_limit' => $this->getInput('lookback_limit'),
 			'granularity' => $this->getInput('granularity'),
 			'query' => [
-				'signal_type' => CItemTypeTelemetryQuery::SIGNAL_TYPE_TRACES,
+				'signal_type' => $signal_type,
 				'columns' => [],
 				'aggregated_columns' => [
-					['function' => AGGREGATE_COUNT, 'alias' => self::AGGREGATE_ALIAS]
+					['function' => AGGREGATE_COUNT, 'alias' => $alias]
 				],
 				'filter' => [
 					'evaltype' => CONDITION_EVAL_TYPE_AND_OR,
@@ -150,14 +174,14 @@ class TraceErrorItemCreate extends CController {
 			],
 			'preprocessing' => [[
 				'type' => ZBX_PREPROC_JSONPATH,
-				'params' => '$[*].'.self::AGGREGATE_ALIAS.'.sum()',
+				'params' => '$[*].'.$alias.'.sum()',
 				'error_handler' => ZBX_PREPROC_FAIL_SET_VALUE,
 				'error_handler_params' => '0'
 			]],
 			'tags' => $tags,
-			'description' => _s('Number of error spans (StatusCode = Error) per run. Created from trace %1$s.',
-				$this->getInput('traceid', '')
-			)
+			'description' => $traceid !== ''
+				? _s('%1$s per run. Created from trace %2$s.', $description, $traceid)
+				: _s('%1$s per run. Created from APM log records.', $description)
 		];
 
 		try {
@@ -186,19 +210,14 @@ class TraceErrorItemCreate extends CController {
 				$period = $this->getInput('trigger_period');
 				$threshold = $this->getInput('trigger_threshold');
 
-				$trigger_name = $target['match'] === 'all'
-					? _('Errors in traces')
-					: ($target['match'] === 'service'
-						? _s('Errors in %1$s', $target['service'])
-						: _s('Errors in %1$s %2$s', $target['service'], $target['operation'])
-					);
-
 				$result = API::Trigger()->create([[
-					'description' => mb_substr($trigger_name, 0, 255),
+					'description' => mb_substr($this->getTriggerName($target, $severity), 0, 255),
 					'expression' => 'sum('.$item_ref.','.$period.')>'.$threshold,
 					'priority' => $this->getInput('trigger_priority', TRIGGER_SEVERITY_AVERAGE),
-					'opdata' => _('Error spans').': {ITEM.LASTVALUE1}',
-					'comments' => _s('More than %1$s error spans in the last %2$s.', $threshold, $period),
+					'opdata' => $value_label.': {ITEM.LASTVALUE1}',
+					'comments' => _s('More than %1$s (%2$s) in the last %3$s.', $threshold, mb_strtolower($value_label),
+						$period
+					),
 					'tags' => $tags
 				]]);
 
@@ -239,5 +258,113 @@ class TraceErrorItemCreate extends CController {
 			'hostid' => $hostid,
 			'triggerid' => $triggerid
 		])]));
+	}
+
+	private static function addScopeConditions(array &$conditions, array $target): void {
+		if ($target['scope'] !== 'all') {
+			$conditions[] = self::condition('ServiceName', CONDITION_OPERATOR_EQUAL, $target['service']);
+		}
+
+		if ($target['scope'] === 'operation') {
+			$conditions[] = self::condition('SpanName', CONDITION_OPERATOR_EQUAL, $target['operation']);
+		}
+	}
+
+	private static function condition(string $column, int $operator, string $value, string $attribute_key = ''): array {
+		$condition = [
+			'column' => $column,
+			'operator' => $operator,
+			'value' => mb_substr($value, 0, self::CONDITION_VALUE_LENGTH)
+		];
+
+		if ($attribute_key !== '') {
+			$condition['attribute_key'] = $attribute_key;
+		}
+
+		return $condition;
+	}
+
+	/**
+	 * Condition matching a text: equal when it fits into a condition value, otherwise "contains" its beginning.
+	 */
+	private static function textCondition(string $column, string $text): array {
+		return mb_strlen($text) <= self::CONDITION_VALUE_LENGTH
+			? self::condition($column, CONDITION_OPERATOR_EQUAL, $text)
+			: self::condition($column, CONDITION_OPERATOR_LIKE, mb_substr($text, 0, self::CONDITION_VALUE_LENGTH));
+	}
+
+	private function getSpanErrorQuery(array $target, string $message): array {
+		$conditions = [self::condition('StatusCode', CONDITION_OPERATOR_EQUAL, 'Error')];
+		self::addScopeConditions($conditions, $target);
+
+		if ($target['scope'] === 'operation' && $message !== '') {
+			$conditions[] = self::textCondition('StatusMessage', $message);
+		}
+
+		return [CItemTypeTelemetryQuery::SIGNAL_TYPE_TRACES, 'errors', $conditions,
+			_('Number of error spans (StatusCode = Error)'), _('Error spans')
+		];
+	}
+
+	private function getSpanExceptionQuery(array $target, string $message): array {
+		$conditions = [self::condition('Events.Name', CONDITION_OPERATOR_EQUAL, 'exception')];
+		self::addScopeConditions($conditions, $target);
+
+		if ($message !== '') {
+			$conditions[] = self::condition('Events.Attributes', CONDITION_OPERATOR_EQUAL, $message,
+				'exception.type'
+			);
+		}
+
+		return [CItemTypeTelemetryQuery::SIGNAL_TYPE_TRACES, 'exceptions', $conditions,
+			_('Number of spans with an exception event (Events.Name = exception)'), _('Exception spans')
+		];
+	}
+
+	private function getLogQuery(array $target, array $severity, string $message): array {
+		if (array_key_exists('level', $severity)) {
+			// OpenTelemetry severity numbers: level L covers 4L-3 .. 4L, so "L and higher" is >= 4L-3.
+			$conditions = [self::condition('SeverityNumber', CONDITION_OPERATOR_MORE_EQUAL,
+				(string) ($severity['level'] * 4 - 3)
+			)];
+			$description = _s('Number of log records with severity %1$s or higher (SeverityNumber >= %2$s)',
+				CApmLogHelper::getName($severity['level']), $severity['level'] * 4 - 3
+			);
+		}
+		else {
+			$conditions = [self::condition('SeverityText', CONDITION_OPERATOR_EQUAL, $severity['text'])];
+			$description = _s('Number of log records with severity text "%1$s"', $severity['text']);
+		}
+
+		self::addScopeConditions($conditions, $target);
+
+		if ($message !== '') {
+			$conditions[] = self::textCondition('Body', $message);
+		}
+
+		return [CItemTypeTelemetryQuery::SIGNAL_TYPE_LOGS, 'records', $conditions, $description, _('Log records')];
+	}
+
+	private function getTriggerName(array $target, ?array $severity): string {
+		$where = match ($target['scope']) {
+			'operation' => $target['service'].' '.$target['operation'],
+			'service' => $target['service'],
+			default => null
+		};
+
+		switch ($target['issue']) {
+			case 'errors':
+				return $where !== null ? _s('Errors in %1$s', $where) : _('Errors in traces');
+
+			case 'exceptions':
+				return $where !== null ? _s('Exceptions in %1$s', $where) : _('Exceptions in traces');
+
+			default:
+				$what = array_key_exists('level', $severity)
+					? _s('%1$s or higher log records', CApmLogHelper::getName($severity['level']))
+					: _s('"%1$s" log records', $severity['text']);
+
+				return $where !== null ? _s('%1$s in %2$s', $what, $where) : _s('%1$s in all services', $what);
+		}
 	}
 }
