@@ -4,7 +4,7 @@
 	"name": "Trace error monitor",
 	"version": "1.1.0",
 	"namespace": "TraceErrorMonitor",
-	"author": "Trace error monitor module contributors",
+	"author": "Aleksandrs Petrovs-Gavrilovs",
 	"url": "https://github.com/<your-account>/zabbix-module-trace-error-monitor",
 	"description": "Adds a \"Monitor\" button to APM > Traces and APM > Logs that creates a preconfigured telemetry query item (and optional trigger) counting error spans, exception spans or log records of a chosen severity and higher.",
 	"actions": {
